@@ -1,5 +1,5 @@
-include "syntax.kl";
-include "common.kl";
+# include "syntax.kl";
+# include "common.kl";
 
 type alias FieldValue =
   {name: String, value: Value};
@@ -289,16 +289,16 @@ let evalExpr expr env store =
                 Ok pair2 =>
                   match op, pair1.value, pair2.value {
                     AddOp, NumberValue v1, NumberValue v2 =>
-                      Ok {value = NumberValue (v1 + v2), store = pair2.store};
+                      Ok {value = NumberValue (v1 +. v2), store = pair2.store};
                     AddOp, StringValue v1, StringValue v2 =>
                       Ok {value = StringValue (str_concat v1 v2), store = pair2.store};
                     SubOp, NumberValue v1, NumberValue v2 =>
-                      Ok {value = NumberValue (v1 - v2), store = pair2.store};
+                      Ok {value = NumberValue (v1 -. v2), store = pair2.store};
                     MulOp, NumberValue v1, NumberValue v2 =>
-                      Ok {value = NumberValue (v1 * v2), store = pair2.store};
+                      Ok {value = NumberValue (v1 *. v2), store = pair2.store};
                     DivOp, NumberValue v1, NumberValue v2 =>
-                      if v2 != 0 then
-                        Ok {value = NumberValue (v1 / v2), store = pair2.store}
+                      if v2 != 0.0 then
+                        Ok {value = NumberValue (v1 /. v2), store = pair2.store}
                       else
                         Error DivisionByZero;
                     LtOp, NumberValue v1, NumberValue v2 =>

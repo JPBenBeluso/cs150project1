@@ -1,5 +1,5 @@
-include "common.kl";
-include "syntax.kl";
+# include "common.kl";
+# include "syntax.kl";
 
 # typePairEquals :: [Type] -> Bool
 let typePairEquals pair =
@@ -56,9 +56,19 @@ let lookupScope scope name =
         lookupScope rest name;
   };
 
+let lookupScopes scopes name =
+  match scopes {
+    [] => None;
+    scope :: rest =>
+      match lookupScope scope name {
+        Some typ => Some typ;
+        None => lookupScopes rest name;
+      };
+  };
+
 # lookup :: TypeEnv -> String -> Option Type
 let lookup env name =
-  lookupScope (last env) name;
+  lookupScopes (reverse env) name;
 
 let isWellFormedType typ =
   match typ {
@@ -67,7 +77,7 @@ let isWellFormedType typ =
     StringType => true;
     NullType => true;
     FnType params ret =>
-      all (map isWellFormedType params) && isWellFormedType typ;
+      all (map isWellFormedType params) && isWellFormedType ret;
     RecordType fields =>
       isDistinct (map (fn binding => binding.name) fields)
       && all (map isWellFormedType (map (fn binding => binding.typ) fields));
@@ -186,14 +196,14 @@ let checkExpr expr env =
                   Ok NumberType;
                 DivOp, NumberType, NumberType =>
                   Ok NumberType;
-                ConcatOp, StringType, StringType =>
+                AddOp, StringType, StringType =>
                   Ok StringType;
                 LtOp, NumberType, NumberType =>
-                  Ok NumberType;
+                  Ok BoolType;
                 LteOp, NumberType, NumberType =>
-                  Ok NumberType;
+                  Ok BoolType;
                 GtOp, NumberType, NumberType =>
-                  Ok NumberType;
+                  Ok BoolType;
                 GteOp, NumberType, NumberType =>
                   Ok BoolType;
                 EqOp, NumberType, NumberType =>
