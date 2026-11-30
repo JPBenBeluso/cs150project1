@@ -62,7 +62,7 @@ let repeatParser parser res input =
       Parsed res input;
   };
 
-# this assumes that we are inside of a string in miniTS
+# this assumes that we are inside of a string in miniTS; might have to just add this logic into a string operator
 let escapesParser input = 
   let len = str_len input
     in
@@ -78,6 +78,9 @@ let escapesParser input =
   else
     Failed;
 
+
+
+# check first character of string to see if it is an identifier (or possibly a keyword)
 let identifierParserStart input = 
   let len = str_len input
     in
@@ -99,7 +102,7 @@ let identifierParserRest input acc =
   let len = str_len input
     in
   if (len == 0) then 
-    evaluateAcc acc "" "" # end of file
+    evaluateIdentifierAcc acc "" "" # end of file
   else
   let curr = str_at input 0
     in
@@ -110,13 +113,13 @@ let identifierParserRest input acc =
   if ((48 <= ascii && ascii <= 57) || (65 <= ascii && ascii <= 90) || (97 <= ascii && ascii <= 122) || ascii == 95) then # [A-Za-z_]
     identifierParserRest rem (str_concat acc curr)
   else
-    evaluateAcc acc curr rem;
+    evaluateIdentifierAcc acc curr rem;
 
-# made into function for purposes of checking end of file and such
-let evaluateAcc acc curr rem =
+# check if accumulator from identifiers is a reserved keyword, return parsed VarExpr otherwise
+let evaluateIdentifierAcc acc curr rem =
   if (acc == "let" || acc == "if" || acc == "else" || acc == "while" || acc == "true" || acc == "false" || acc == "null" || acc == "number" || acc == "boolean" || acc == "string") then
     Failed
-  else
+  else 
     Parsed (VarExpr acc) (str_concat curr rem); 
 
 let identifierParser input = 
@@ -128,3 +131,165 @@ let identifierParser input =
     Failed =>
       Failed;
   };
+
+
+
+
+let numberLiteralParserStart input = 
+  let len = str_len input
+    in
+  if (len == 0) then 
+    Failed
+  else
+  let curr = str_at input 0
+    in
+  let ascii = str_ord curr
+    in
+  let rem = str_slice input 1 len
+    in
+  if (48 <= ascii && ascii <= 57) then
+    Parsed curr rem
+  else 
+    Failed;
+
+let numberLiteralParserRest input acc radixFound digitAfterRad = 
+  let len = str_len input
+    in
+  if (len == 0) then 
+    evaluateNumberLiteralAcc acc "" "" radixFound digitAfterRad# end of file
+  else
+  let curr = str_at input 0
+    in
+  let ascii = str_ord curr
+    in
+  let rem = str_slice input 1 len
+    in
+  let digitAfter = ((48 <= ascii && ascii <= 57) && radixFound)
+    in
+  let multiRad = (curr == "." && radixFound)
+    in
+  if (multiRad) then
+    Failed
+  else
+  let rad = (curr == "." || radixFound)
+    in
+  if ((48 <= ascii && ascii <= 57) || curr == ".") then
+    numberLiteralParserRest rem (str_concat acc curr) rad digitAfter
+  else
+    evaluateNumberLiteralAcc acc curr rem radixFound digitAfter;
+
+let evaluateNumberLiteralAcc acc curr rem rad digitRad = 
+  if ((rad && digitRad) || (rad == false)) then # if there was a radix then there should be a digit after it, if no radix, digit after doesn't matter (parser shouldn't update that one anyway)
+    Parsed (NumberExpr string_to_float acc) (str_concat curr rem)
+  else
+    Failed;
+
+let numberLiteralParser input =
+  let starter = numberLiteralParserStart input
+    in
+  match starter {
+    Parsed n rem =>
+      numberLiteralParserRest input n false false;
+    Failed =>
+      Failed;
+  };
+
+
+
+
+
+
+let binOperatorParser input =
+  let len = str_len input
+    in
+  if (len == 0) then 
+    Failed
+  else
+  let curr = str_at input 0
+    in
+  let rem1 = str_slice input 1 len
+    in
+  let rem2 = str_slice input 2 len
+    in
+  let rem3 = str_slice input 3 len
+    in
+  if (len >= 3) then
+    let next = str_at input 1
+      in
+    let nextnext = str_at input 2
+      in
+    match curr, next, nextnext {
+      "!", "=", "=" =>
+        Parsed NotEqOp rem3;
+      "=", "=", "=" =>
+        Parsed EqOp rem3;
+      ">", "=", _ =>
+        Parsed GteOp rem2;
+      "<", "=", _ =>
+        Parsed LteOp rem2;
+      "&", "&", _ =>
+        Parsed AndOp rem2;
+      "|", "|", _ =>
+        Parsed OrOp rem2;
+      ">", _, _ =>
+        Parsed GtOp rem1;
+      "<", _, _ =>
+        Parsed LtOp rem1;
+      "+", _, _ =>
+        Parsed AddOp rem1;
+      "-", _, _ =>
+        Parsed SubOp rem1;
+      "*", _, _ =>
+        Parsed MulOp rem1;
+      "/", _, _ =>
+        Parsed DivOp rem1;
+    } 
+  else if (len >= 2) then
+    let next = str_at input 1
+      in
+    match curr, next {
+      ">", "=" =>
+        Parsed GteOp rem2;
+      "<", "=" =>
+        Parsed LteOp rem2;
+      "&", "&" =>
+        Parsed AndOp rem2;
+      "|", "|" =>
+        Parsed OrOp rem2;
+      ">", _ =>
+        Parsed GtOp rem1;
+      "<", _ =>
+        Parsed LtOp rem1;
+      "+", _ =>
+        Parsed AddOp rem1;
+      "-", _ =>
+        Parsed SubOp rem1;
+      "*", _ =>
+        Parsed MulOp rem1;
+      "/", _ =>
+        Parsed DivOp rem1;
+      _, _ =>
+        Failed;
+    }
+  else if (len >= 1) then
+    match curr {
+      ">" =>
+        Parsed GtOp rem1;
+      "<" =>
+        Parsed LtOp rem1;
+      "+" =>
+        Parsed AddOp rem1;
+      "-" =>
+        Parsed SubOp rem1;
+      "*" =>
+        Parsed MulOp rem1;
+      "/" =>
+        Parsed DivOp rem1;
+      _ =>
+        Failed;
+    }
+  else
+    Failed;
+
+    
+      
