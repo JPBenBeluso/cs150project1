@@ -30,7 +30,9 @@ type RuntimeError
   | InvalidExpression
   | DivisionByZero
   | ArityMismatch
-  | MissingField;
+  | MissingField
+  | UnsupportedExpression
+  | DuplicateDeclaration;
 
 type alias TypeEnv = [[Binding]];
   

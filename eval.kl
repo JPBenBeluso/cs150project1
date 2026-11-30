@@ -36,7 +36,7 @@ let addRuntimeBinding env binding =
     in
   append (init env) [newInnermost];
 
-# findBinding :: [RuntimeEnv] -> String -> Option Location
+# findBinding :: [RuntimeBinding] -> String -> Option RuntimeBinding
 let findBinding scope name =
   match scope {
     [] =>
@@ -55,8 +55,6 @@ let lookupRuntimeEnv env name =
       [] => 
         None;
       scope :: rest =>
-        # let _ = outputLn(str_concat "here " (show(findBinding scope name)))
-        #   in
         match findBinding scope name {
           Some binding => 
             Some binding.location;
@@ -137,16 +135,6 @@ let updateStore store location newValue =
         };
   };
 
-# isSamePrimitiveType :: Value -> Value -> Bool
-let isSamePrimitiveType vv1 vv2 =
-  match vv1, vv2 {
-    NumberValue _, NumberValue _ => true;
-    BoolValue _, BoolValue _ => true;
-    StringValue _, StringValue _ => true;
-    NullValue _, NullValue _ => true;
-    _, _ => false;
-  };
-
 type alias ValStorePair = 
   {value: Value, store: Store};
 
@@ -170,7 +158,7 @@ let allocateParams params values env store =
       Error ArityMismatch;
   };
 
-# makeRecordFields :: [Field] -> [Value] -> [Field]
+# makeRecordFields :: [FieldExpr] -> [Value] -> [FieldValue]
 let makeRecordFields fields values =
   match fields, values {
     [], [] =>
@@ -181,7 +169,7 @@ let makeRecordFields fields values =
       [];
   };
 
-# lookupField :: [Field] -> String -> Option Value
+# lookupField :: [FieldValue] -> String -> Option Value
 let lookupField fields fieldName =
   match fields {
     [] =>
@@ -193,8 +181,8 @@ let lookupField fields fieldName =
         lookupField rest fieldName;
   };
 
-# eval :: Expr -> RuntimeEnv -> Store -> Result ValStorePair RuntimeError
-let eval expr env store =
+# evalExpr :: Expr -> RuntimeEnv -> Store -> Result ValStorePair RuntimeError
+let evalExpr expr env store =
   match expr {
     NumberExpr n =>
       Ok {value = NumberValue n, store = store};
@@ -219,22 +207,27 @@ let eval expr env store =
     AssignExpr x e =>
       match lookupRuntimeEnv env x {
         Some loc =>
-          match eval e env store {
-            Ok pair =>
-              match updateStore pair.store loc pair.value {
-                Some newStore =>
-                  Ok {value = pair.value, store = newStore};
-                None =>
-                  Error UnboundVariable;
+          match lookupStore store loc {
+            Some _ =>
+              match evalExpr e env store {
+                Ok pair =>
+                  match updateStore pair.store loc pair.value {
+                    Some newStore =>
+                      Ok {value = pair.value, store = newStore};
+                    None =>
+                      Error UnboundVariable;
+                  };
+                Error err =>
+                  Error err;
               };
-            Error err =>
-              Error err;
+            None =>
+              Error UnboundVariable;
           };
         None =>
           Error UnboundVariable;
       };
     UnaryExpr op e =>
-      match eval e env store {
+      match evalExpr e env store {
         Ok pair =>
           match op, pair.value {
             NegateOp, NumberValue v =>
@@ -248,14 +241,14 @@ let eval expr env store =
           Error err;
       };
     BinExpr op e1 e2 =>
-      match eval e1 env store {
+      match evalExpr e1 env store {
         Ok pair1 =>
           match op {
             AndOp =>
               match pair1.value {
                 BoolValue b1 =>
                   if b1 then
-                    match eval e2 env pair1.store {
+                    match evalExpr e2 env pair1.store {
                       Ok pair2 =>
                         match pair2.value {
                           BoolValue b2 =>
@@ -277,7 +270,7 @@ let eval expr env store =
                   if b1 then
                     Ok {value = BoolValue true, store = pair1.store}
                   else
-                    match eval e2 env pair1.store {
+                    match evalExpr e2 env pair1.store {
                       Ok pair2 =>
                         match pair2.value {
                           BoolValue b2 =>
@@ -292,7 +285,7 @@ let eval expr env store =
                   Error InvalidOperands;
               };
             _ =>
-              match eval e2 env pair1.store {
+              match evalExpr e2 env pair1.store {
                 Ok pair2 =>
                   match op, pair1.value, pair2.value {
                     AddOp, NumberValue v1, NumberValue v2 =>
@@ -359,24 +352,24 @@ let eval expr env store =
         store = store
       };
     AppExpr function args =>
-      match eval function env store {
+      match evalExpr function env store {
         Ok pair1 =>
           match pair1.value {
             ClosureValue params body env_c =>
-              match evalList args env_c pair1.store {
-                Ok pair2 =>
-                  if length params != length pair2.values then
-                    Error ArityMismatch
-                  else
+              if length params != length args then
+                Error ArityMismatch
+              else
+                match evalList args env pair1.store {
+                  Ok pair2 =>
                     match allocateParams params pair2.values (pushRuntimeEnv env_c) pair2.store {
                       Ok pair3 =>
-                        eval body pair3.env pair3.store;
+                        evalExpr body pair3.env pair3.store;
                       Error err3 =>
                         Error err3;
                     };
-                Error err2 =>
-                  Error err2;
-              };
+                  Error err2 =>
+                    Error err2;
+                };
             _ =>
               Error InvalidOperands;
           };
@@ -396,7 +389,7 @@ let eval expr env store =
           Error err;
       };
     FieldAccessExpr e fieldName =>
-      match eval e env store {
+      match evalExpr e env store {
         Ok pair =>
           match pair.value {
             RecordValue fields =>
@@ -412,18 +405,20 @@ let eval expr env store =
         Error err =>
           Error err;
       };
+    _ =>
+      Error InvalidExpression;
   };
 
 type alias ListValStorePair = 
   {values: [Value], store: Store};
 
-# evalList : [Expr] -> RuntimeEnv -> Store -> Result ([Value], Store) RuntimeError
+# evalList : [Expr] -> RuntimeEnv -> Store -> Result ListValStorePair RuntimeError
 let evalList exprs env store =
   match exprs {
     [] =>
       Ok {values = [], store = store};
     expr :: rest =>
-      match eval expr env store {
+      match evalExpr expr env store {
         Ok pair1 =>
           match evalList rest env pair1.store {
             Ok pair2 =>
@@ -434,4 +429,118 @@ let evalList exprs env store =
         Error err1 =>
           Error err1;
       };
+  };
+
+# execStmt :: Stmt -> RuntimeEnv -> Store -> Result RuntimeEnvStorePair RuntimeError
+let execStmt stmt env store =
+  match stmt {
+    LetStmt x _ expr =>
+      if isIn (localRuntimeEnv env) x then
+        Error DuplicateDeclaration
+      else
+        match evalExpr expr env store {
+          Ok pair =>
+            let allocated = allocate pair.store pair.value
+              in
+            Ok {
+              env = addRuntimeBinding env {name = x, location = allocated.location},
+              store = allocated.store
+            };
+        Error err =>
+          Error err;
+      };
+    ExprStmt expr =>
+      match evalExpr expr env store {
+        Ok pair =>
+          Ok {env = env, store = pair.store};
+        Error err =>
+          Error err;
+      };
+    BlockStmt stmts =>
+      match execStmts stmts (pushRuntimeEnv env) store {
+        Ok pair =>
+          Ok {env = env, store = pair.store};
+        Error err =>
+          Error err;
+      };
+    IfStmt expr trueStmt falseStmt =>
+      # falseStmt :: Option Stmt
+      match evalExpr expr env store {
+        Ok pair =>
+          match pair.value {
+            BoolValue true =>
+              match execStmt trueStmt env pair.store {
+                Ok stmtPair =>
+                  Ok {env = env, store = stmtPair.store};
+                Error err =>
+                  Error err;
+              };
+            BoolValue false =>
+              match falseStmt {
+                Some fstmt =>
+                  match execStmt fstmt env pair.store {
+                    Ok stmtPair =>
+                      Ok {env = env, store = stmtPair.store};
+                    Error err =>
+                      Error err;
+                  };
+                None =>
+                  Ok {env = env, store = pair.store};
+              };
+            _ =>
+              Error InvalidExpression;
+          };
+        Error err =>
+          Error err;
+      };
+    WhileStmt expr body =>
+      match evalExpr expr env store {
+        Ok pair =>
+          match pair.value {
+            BoolValue false =>
+              Ok {env = env, store = pair.store};
+            BoolValue true =>
+              match execStmt body (pushRuntimeEnv env) pair.store {
+                Ok pair2 =>
+                  execStmt stmt env pair2.store;
+                Error err =>
+                  Error err;
+              };
+            _ =>
+              Error InvalidExpression;
+          };
+        Error err =>
+          Error err;
+      };
+  };
+
+# execStmts :: [Stmt] -> RuntimeEnv -> Store -> Result RuntimeEnvStorePair RuntimeError
+let execStmts stmts env store =
+  match stmts {
+    [] =>
+      Ok {env = env, store = store};
+    stmt :: rest =>
+      match execStmt stmt env store {
+        Ok pair =>
+          execStmts rest pair.env pair.store;
+        Error err =>
+          Error err;
+      };
+  };
+
+type alias Execution =
+  {env: RuntimeEnv, store: Store};
+
+# execProgram :: Program -> Result Execution RuntimeError
+let execProgram program =
+  match program {
+    Program stmts =>
+      match execStmts stmts emptyRuntimeEnv emptyStore {
+        Ok pair =>
+          Ok {env = pair.env, store = pair.store};
+        Error err =>
+          Error err;
+      };
+    _ =>
+      Error UnsupportedExpression;
   };
