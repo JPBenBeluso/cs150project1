@@ -28,7 +28,9 @@ type RuntimeError
   | InvalidLocation
   | InvalidOperands
   | InvalidExpression
-  | DivisionByZero;
+  | DivisionByZero
+  | ArityMismatch
+  | MissingField;
 
 type alias TypeEnv = [[Binding]];
   
@@ -53,7 +55,6 @@ type Op
   | SubOp
   | MulOp
   | DivOp
-  | ConcatOp
   | LtOp
   | LteOp
   | GtOp
@@ -76,7 +77,7 @@ type Expr
   | BinExpr Op Expr Expr
   | UnaryExpr Op Expr
   | FnExpr [Binding] Type Expr
-  | AppExpr Expr Expr
+  | AppExpr Expr [Expr]
   | RecordExpr [FieldExpr]
   | FieldAccessExpr Expr String;
 

@@ -149,7 +149,50 @@ let isSamePrimitiveType vv1 vv2 =
 
 type alias ValStorePair = 
   {value: Value, store: Store};
-  
+
+type alias RuntimeEnvStorePair =
+  {env: RuntimeEnv, store: Store};
+
+# allocateParams : [String] -> [Value] -> RuntimeEnv -> Store -> Result RuntimeEnvStorePair RuntimeError
+let allocateParams params values env store =
+  match params, values {
+    [], [] =>
+      Ok {env = env, store = store};
+    param :: restParams, val :: restVals =>
+      let loc = freshLocation store 0
+        in
+      let newEnv = addRuntimeBinding env {name = param, location = loc}
+        in
+      let newStore = append store [{location = loc, value = val}]
+        in
+      allocateParams restParams restVals newEnv newStore;
+    _, _ =>
+      Error ArityMismatch;
+  };
+
+# makeRecordFields :: [Field] -> [Value] -> [Field]
+let makeRecordFields fields values =
+  match fields, values {
+    [], [] =>
+      [];
+    field :: restFields, val :: restVals =>
+      {name = field.name, value = val} :: makeRecordFields restFields restVals;
+    _, _ =>
+      [];
+  };
+
+# lookupField :: [Field] -> String -> Option Value
+let lookupField fields fieldName =
+  match fields {
+    [] =>
+      None;
+    field :: rest =>
+      if field.name == fieldName then
+        Some field.value
+      else
+        lookupField rest fieldName;
+  };
+
 # eval :: Expr -> RuntimeEnv -> Store -> Result ValStorePair RuntimeError
 let eval expr env store =
   match expr {
@@ -305,6 +348,88 @@ let eval expr env store =
                 Error err2 =>
                   Error err2;
               };
+          };
+        Error err1 =>
+          Error err1;
+      };
+    # ClosureValue [String] Expr RuntimeEnv
+    FnExpr params returnType body =>
+      Ok {
+        value = ClosureValue (map (fn p => p.name) params) body env, 
+        store = store
+      };
+    AppExpr function args =>
+      match eval function env store {
+        Ok pair1 =>
+          match pair1.value {
+            ClosureValue params body env_c =>
+              match evalList args env_c pair1.store {
+                Ok pair2 =>
+                  if length params != length pair2.values then
+                    Error ArityMismatch
+                  else
+                    match allocateParams params pair2.values (pushRuntimeEnv env_c) pair2.store {
+                      Ok pair3 =>
+                        eval body pair3.env pair3.store;
+                      Error err3 =>
+                        Error err3;
+                    };
+                Error err2 =>
+                  Error err2;
+              };
+            _ =>
+              Error InvalidOperands;
+          };
+        Error err1 =>
+          Error err1;
+      };
+    RecordExpr fields =>
+      let exprs = map (fn field => field.expr) fields
+        in
+      match evalList exprs env store {
+        Ok pair =>
+          Ok {
+            value = RecordValue (makeRecordFields fields pair.values),
+            store = pair.store
+          };
+        Error err =>
+          Error err;
+      };
+    FieldAccessExpr e fieldName =>
+      match eval e env store {
+        Ok pair =>
+          match pair.value {
+            RecordValue fields =>
+              match lookupField fields fieldName {
+                Some value =>
+                  Ok {value = value, store = pair.store};
+                None =>
+                  Error MissingField;
+              };
+            _ =>
+              Error InvalidOperands;
+          };
+        Error err =>
+          Error err;
+      };
+  };
+
+type alias ListValStorePair = 
+  {values: [Value], store: Store};
+
+# evalList : [Expr] -> RuntimeEnv -> Store -> Result ([Value], Store) RuntimeError
+let evalList exprs env store =
+  match exprs {
+    [] =>
+      Ok {values = [], store = store};
+    expr :: rest =>
+      match eval expr env store {
+        Ok pair1 =>
+          match evalList rest env pair1.store {
+            Ok pair2 =>
+              Ok {values = pair1.value :: pair2.values, store = pair2.store};
+            Error err2 =>
+              Error err2;
           };
         Error err1 =>
           Error err1;
