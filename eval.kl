@@ -1,0 +1,312 @@
+include "syntax.kl";
+include "common.kl";
+
+type alias FieldValue =
+  {name: String, value: Value};
+
+type alias Location = Int;
+
+type alias RuntimeBinding =
+  {name: String, location: Location};
+
+type alias RuntimeEnv = [[RuntimeBinding]];
+
+type Value
+  = NumberValue Float
+  | BoolValue Bool
+  | StringValue String
+  | NullValue
+  | RecordValue [FieldValue]
+  | ClosureValue [String] Expr RuntimeEnv;
+
+# emptyRuntimeEnv :: RuntimeEnv
+let emptyRuntimeEnv = [[]];
+
+# pushRuntimeEnv :: RuntimeEnv -> RuntimeEnv
+let pushRuntimeEnv env = 
+  append env [[]];
+
+# localRuntimeEnv :: RuntimeEnv -> [String]
+let localRuntimeEnv env =
+  map (fn binding => binding.name) (last env);
+
+# addRuntimeBinding :: RuntimeEnv -> RuntimeBinding -> RuntimeEnv
+let addRuntimeBinding env binding =
+  let newInnermost = append (last env) [binding]
+    in
+  append (init env) [newInnermost];
+
+# findBinding :: [RuntimeEnv] -> String -> Option Location
+let findBinding scope name =
+  match scope {
+    [] =>
+      None;
+    binding :: rest =>
+      if binding.name == name then
+        Some binding
+      else
+        findBinding rest name;
+  };
+
+# lookupRuntimeEnv :: RuntimeEnv -> String -> Option Location
+let lookupRuntimeEnv env name =
+  let search scopes =
+    match scopes {
+      [] => 
+        None;
+      scope :: rest =>
+        # let _ = outputLn(str_concat "here " (show(findBinding scope name)))
+        #   in
+        match findBinding scope name {
+          Some binding => 
+            Some binding.location;
+          None => 
+            search rest;
+        };
+    }
+    in
+  search (reverse env);
+
+type alias StoreEntry =
+  {location: Int, value: Value};
+
+type alias Store = [StoreEntry];
+
+# emptyStore :: Store
+let emptyStore = [];
+
+# storeHasLocation :: Store -> Location -> Bool
+let storeHasLocation store location =
+  match store {
+    [] =>
+      false;
+    entry :: rest =>
+      if entry.location == location then
+        true
+      else
+        storeHasLocation rest location;
+  };
+
+# lookupStore :: Store -> Location -> Option Value
+let lookupStore store location =
+  match store {
+    [] =>
+      None;
+    entry :: rest =>
+      if entry.location == location then
+        Some entry.value
+      else
+        lookupStore rest location;
+  };
+
+# freshLocation :: Store -> Location -> Location
+let freshLocation store cand =
+  if storeHasLocation store cand then
+    freshLocation store (cand + 1)
+  else
+    cand;
+
+type alias LocStorePair =
+  {location: Location, store: Store};
+
+# allocate :: Store -> Value -> LocStorePair
+let allocate store value =
+  let location = freshLocation store 0
+    in
+  { 
+    location = location, 
+    store = append store [{location = location, value = value}]
+  };
+
+# updateStore :: Store -> Location -> Value -> Option Store
+let updateStore store location newValue =
+  match store {
+    [] =>
+      None;
+    entry :: rest =>
+      if entry.location == location then
+        Some (
+          {location = entry.location, value = newValue} :: rest
+        )
+      else
+        match updateStore rest location newValue {
+          Some updatedRest =>
+            Some (entry :: updatedRest);
+          None =>
+            None;
+        };
+  };
+
+# isSamePrimitiveType :: Value -> Value -> Bool
+let isSamePrimitiveType vv1 vv2 =
+  match vv1, vv2 {
+    NumberValue _, NumberValue _ => true;
+    BoolValue _, BoolValue _ => true;
+    StringValue _, StringValue _ => true;
+    NullValue _, NullValue _ => true;
+    _, _ => false;
+  };
+
+type alias ValStorePair = 
+  {value: Value, store: Store};
+  
+# eval :: Expr -> RuntimeEnv -> Store -> Result ValStorePair RuntimeError
+let eval expr env store =
+  match expr {
+    NumberExpr n =>
+      Ok {value = NumberValue n, store = store};
+    StringExpr s =>
+      Ok {value = StringValue s, store = store};
+    BoolExpr b =>
+      Ok {value = BoolValue b, store = store};
+    NullExpr =>
+      Ok {value = NullValue, store = store};
+    VarExpr x =>
+      match lookupRuntimeEnv env x {
+        Some loc =>
+          match lookupStore store loc {
+            Some value =>
+              Ok {value = value, store = store};
+            None =>
+              Error UnboundVariable;
+          };
+        None =>
+          Error UnboundVariable;
+      };
+    AssignExpr x e =>
+      match lookupRuntimeEnv env x {
+        Some loc =>
+          match eval e env store {
+            Ok pair =>
+              match updateStore pair.store loc pair.value {
+                Some newStore =>
+                  Ok {value = pair.value, store = newStore};
+                None =>
+                  Error UnboundVariable;
+              };
+            Error err =>
+              Error err;
+          };
+        None =>
+          Error UnboundVariable;
+      };
+    UnaryExpr op e =>
+      match eval e env store {
+        Ok pair =>
+          match op, pair.value {
+            NegateOp, NumberValue v =>
+              Ok {value = NumberValue (-v), store = pair.store};
+            NotOp, BoolValue b =>
+              Ok {value = BoolValue (not b), store = pair.store};
+            _, _ =>
+              Error InvalidOperands;            
+          };
+        Error err =>
+          Error err;
+      };
+    BinExpr op e1 e2 =>
+      match eval e1 env store {
+        Ok pair1 =>
+          match op {
+            AndOp =>
+              match pair1.value {
+                BoolValue b1 =>
+                  if b1 then
+                    match eval e2 env pair1.store {
+                      Ok pair2 =>
+                        match pair2.value {
+                          BoolValue b2 =>
+                            Ok {value = BoolValue b2, store = pair2.store};
+                          _ =>
+                            Error InvalidOperands;
+                        };
+                      Error err2 =>
+                        Error err2;
+                    }
+                  else
+                     Ok {value = BoolValue false, store = pair1.store};
+                _ =>
+                  Error InvalidOperands;
+              };
+            OrOp =>
+              match pair1.value {
+                BoolValue b1 =>
+                  if b1 then
+                    Ok {value = BoolValue true, store = pair1.store}
+                  else
+                    match eval e2 env pair1.store {
+                      Ok pair2 =>
+                        match pair2.value {
+                          BoolValue b2 =>
+                            Ok {value = BoolValue b2, store = pair2.store};
+                          _ =>
+                            Error InvalidOperands;
+                        };
+                      Error err2 =>
+                        Error err2;
+                    };
+                _ =>
+                  Error InvalidOperands;
+              };
+            _ =>
+              match eval e2 env pair1.store {
+                Ok pair2 =>
+                  match op, pair1.value, pair2.value {
+                    AddOp, NumberValue v1, NumberValue v2 =>
+                      Ok {value = NumberValue (v1 + v2), store = pair2.store};
+                    AddOp, StringValue v1, StringValue v2 =>
+                      Ok {value = StringValue (str_concat v1 v2), store = pair2.store};
+                    SubOp, NumberValue v1, NumberValue v2 =>
+                      Ok {value = NumberValue (v1 - v2), store = pair2.store};
+                    MulOp, NumberValue v1, NumberValue v2 =>
+                      Ok {value = NumberValue (v1 * v2), store = pair2.store};
+                    DivOp, NumberValue v1, NumberValue v2 =>
+                      if v2 != 0 then
+                        Ok {value = NumberValue (v1 / v2), store = pair2.store}
+                      else
+                        Error DivisionByZero;
+                    LtOp, NumberValue v1, NumberValue v2 =>
+                      Ok {value = BoolValue (v1 < v2), store = pair2.store};
+                    LteOp, NumberValue v1, NumberValue v2 =>
+                      Ok {value = BoolValue (v1 <= v2), store = pair2.store};
+                    GtOp, NumberValue v1, NumberValue v2 =>
+                      Ok {value = BoolValue (v1 > v2), store = pair2.store};
+                    GteOp, NumberValue v1, NumberValue v2 =>
+                      Ok {value = BoolValue (v1 >= v2), store = pair2.store};
+                    EqOp, vv1, vv2 =>
+                      match vv1, vv2 {
+                        NumberValue v1, NumberValue v2 =>
+                          Ok {value = BoolValue (v1 == v2), store = pair2.store};
+                        BoolValue v1, BoolValue v2 =>
+                          Ok {value = BoolValue (v1 == v2), store = pair2.store};
+                        StringValue v1, StringValue v2 =>
+                          Ok {value = BoolValue (v1 == v2), store = pair2.store};
+                        NullValue, NullValue =>
+                          Ok {value = BoolValue true, store = pair2.store};
+                        _, _ =>
+                          Error InvalidOperands;
+                      };
+                    NotEqOp, vv1, vv2 =>
+                      match vv1, vv2 {
+                        NumberValue v1, NumberValue v2 =>
+                          Ok {value = BoolValue (v1 != v2), store = pair2.store};
+                        BoolValue v1, BoolValue v2 =>
+                          Ok {value = BoolValue (v1 != v2), store = pair2.store};
+                        StringValue v1, StringValue v2 =>
+                          Ok {value = BoolValue (v1 != v2), store = pair2.store};
+                        NullValue, NullValue =>
+                          Ok {value = BoolValue false, store = pair2.store};
+                        _, _ =>
+                          Error InvalidOperands;
+                      };
+                    _, _, _ =>
+                      Error InvalidOperands;
+                  };
+                Error err2 =>
+                  Error err2;
+              };
+          };
+        Error err1 =>
+          Error err1;
+      };
+  };

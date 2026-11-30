@@ -23,6 +23,13 @@ type TypeError
   | UnsupportedExpression
   | UnsupportedStatement;
 
+type RuntimeError
+  = UnboundVariable
+  | InvalidLocation
+  | InvalidOperands
+  | InvalidExpression
+  | DivisionByZero;
+
 type alias TypeEnv = [[Binding]];
   
 type alias Binding =
