@@ -6,6 +6,25 @@ let typePairEquals pair =
   # pair is a tuple [Type, Type]
   typeEquals (fst pair) (last pair);
 
+let findFieldType fields name =
+  match fields {
+    [] => None;
+    field :: rest =>
+      if field.name == name then
+        Some field.typ
+      else
+        findFieldType rest name;
+  };
+
+let recordFieldsEqual fields1 fields2 =
+  length fields1 == length fields2
+  && all (map (fn field1 =>
+    match findFieldType fields2 field1.name {
+      Some typ2 => typeEquals field1.typ typ2;
+      None => false;
+    }
+  ) fields1);
+  
 # typeEquals :: Type -> Type -> Bool
 let typeEquals left right =
   match left, right {
@@ -21,8 +40,8 @@ let typeEquals left right =
       (length ps1 == length ps2)
       && all (map typePairEquals (zip ps1 ps2))
       && typeEquals ret1 ret2;
-    RecordType, RecordType =>
-      true;
+    RecordType fields1, RecordType fields2 =>
+      recordFieldsEqual fields1 fields2;
     _, _ =>
       false;
   };

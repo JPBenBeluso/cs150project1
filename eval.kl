@@ -302,13 +302,13 @@ let evalExpr expr env store =
                       else
                         Error DivisionByZero;
                     LtOp, NumberValue v1, NumberValue v2 =>
-                      Ok {value = BoolValue (v1 < v2), store = pair2.store};
+                      Ok {value = BoolValue (v1 <. v2), store = pair2.store};
                     LteOp, NumberValue v1, NumberValue v2 =>
-                      Ok {value = BoolValue (v1 <= v2), store = pair2.store};
+                      Ok {value = BoolValue (v1 <=. v2), store = pair2.store};
                     GtOp, NumberValue v1, NumberValue v2 =>
-                      Ok {value = BoolValue (v1 > v2), store = pair2.store};
+                      Ok {value = BoolValue (v1 >. v2), store = pair2.store};
                     GteOp, NumberValue v1, NumberValue v2 =>
-                      Ok {value = BoolValue (v1 >= v2), store = pair2.store};
+                      Ok {value = BoolValue (v1 >=. v2), store = pair2.store};
                     EqOp, vv1, vv2 =>
                       match vv1, vv2 {
                         NumberValue v1, NumberValue v2 =>

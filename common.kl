@@ -122,3 +122,20 @@ let dedup xs =
 
 let isDistinct xs =
   length (dedup xs) == length xs;
+
+let str_contains s ch =
+  if ch == str_at s 0 then
+    true
+  else
+    str_contains (str_slice s 1 (str_len s)) ch;
+
+let find f xs =
+  match xs {
+    [] =>
+      None;
+    x :: rest =>
+      if f x then
+        Some x
+      else
+        find f rest;
+  };

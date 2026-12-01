@@ -1,0 +1,49 @@
+include "common.kl";
+include "syntax.kl";
+include "parser.kl";
+include "eval.kl";
+include "checker.kl";
+
+type Error
+  = ParsingFailure
+  | TypeFailure TypeError
+  | RuntimeFailure RuntimeError;
+
+# run :: String -> Result Execution Error
+let run source =
+  match programParser source {
+    Parsed program rem =>
+      match skipParser rem {
+        Parsed _ finalRem =>
+          match eofParser finalRem {
+            Parsed _ _ =>
+              match checkProgram program {
+                Ok _ =>
+                  match execProgram program {
+                    Ok execution =>
+                      Ok execution;
+                    Error err =>
+                      Error (RuntimeFailure err);
+                  };
+                Error err =>
+                  Error (TypeFailure err);
+              };
+            Failed =>
+              Error ParsingFailure;
+          };
+        Failed =>
+          Error ParsingFailure;
+      };
+    Failed =>
+      Error ParsingFailure;
+  };
+
+# getGlobal :: Execution -> String -> Option Value
+let getGlobal execution name =
+  match lookupRuntimeEnv execution.env name {
+    Some location =>
+      lookupStore execution.store location;
+    None =>
+      None;
+  };
+  

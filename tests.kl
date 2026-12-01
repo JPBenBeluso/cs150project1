@@ -1,0 +1,537 @@
+include "minits.kl";
+
+# Sample successful cases
+let source = "
+  let f = (): number => 0;
+  {
+    let x = 41;
+    f = (): number => x + 1;
+  }
+  let result = f();
+"
+  in
+assert "Escaping closure"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "result" == Some (NumberValue 42.0)
+      && getGlobal execution "x" == None;
+    Error _ =>
+      false;
+  });
+  
+let source = "
+  let x = 10;
+  let f = (): number => x;
+  {
+    let x = 20;
+    x = x + 1;
+  }
+  let result = f();
+"
+  in
+assert "Lexical scope and shadowing"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "x" == Some (NumberValue 10.0)
+      && getGlobal execution "result" == Some (NumberValue 10.0);
+    Error _ =>
+      false;
+  });
+  
+let source = "
+  let applyTwice = (f: (x: number) => number, x: number): number => f(f(x));
+  let increment = (n: number): number => n + 1;
+  let result = applyTwice(increment, 10);
+"
+  in
+assert "Passing functions as arguments"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "result" == Some (NumberValue 12.0);
+    Error err =>
+      false;
+  });
+
+let source = "
+  let compose =
+    (f: (x: number) => number, g: (x: number) => number): (x: number) => number =>
+      (x: number): number => f(g(x));
+  let double = (x: number): number => x * 2;
+  let increment = (x: number): number => x + 1;
+  let result = compose(double, increment)(5);
+"
+  in
+assert "Function composition and chained calls"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "result" == Some (NumberValue 12.0);
+    Error err =>
+      false;
+  });
+
+let source = "
+  let makeCounter = (start: number): () => number =>
+    (): number => (start = start + 1);
+  let first = makeCounter(0);
+  let second = makeCounter(10);
+  let a = first();
+  let b = first();
+  let c = second();
+  let d = first();
+"
+  in
+assert "Independent mutable closure state"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "a" == Some (NumberValue 1.0)
+      && getGlobal execution "b" == Some (NumberValue 2.0)
+      && getGlobal execution "c" == Some (NumberValue 11.0)
+      && getGlobal execution "d" == Some (NumberValue 3.0);
+    Error err =>
+      false;
+  });
+  
+let source = "
+  let bump = (x: number): number => (x = x + 1);
+  let n = 5;
+  let result = bump(n);
+"
+  in
+assert "Parameter assignment does not reassign the caller's variable"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "n" == Some (NumberValue 5.0)
+      && getGlobal execution "result" == Some (NumberValue 6.0);
+    Error err =>
+      false;
+  });
+
+let source = "
+  let operations = {
+    square: (x: number): number => x * x,
+    greet: (name: string): string => \"Hello, \" + name
+  };
+  let result = operations.square(4);
+  let message = operations.greet(\"MiniTS\");
+"
+  in
+assert "Functions stored in records"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "result" == Some (NumberValue 16.0)
+      && getGlobal execution "message" == Some (StringValue "Hello, MiniTS");
+    Error err =>
+      false;
+  });
+
+let source = "
+  let x = 0;
+  let a = false && ((x = 1) === 1);
+  let b = true || ((x = 2) === 2);
+  let c = true && ((x = x + 3) === 3);
+  let d = false || ((x = x + 4) === 7);
+"
+  in
+assert "Short-circuit effects"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "x" == Some (NumberValue 7.0)
+      && getGlobal execution "a" == Some (BoolValue false)
+      && getGlobal execution "b" == Some (BoolValue true)
+      && getGlobal execution "c" == Some (BoolValue true)
+      && getGlobal execution "d" == Some (BoolValue true);
+    Error err =>
+      false;
+  });
+
+let getField record name =
+  match record {
+    RecordValue fields =>
+      match find (fn field => field.name == name) fields {
+        Some field => Some field.value;
+        None => None;
+      };
+    _ => None;
+  };
+
+
+let source = "
+  let x = 0;
+  let pair = (a: number, b: number): { first: number; second: number; } =>
+    ({ first: a, second: b });
+  let p = pair(x = x + 1, x = x + 1);
+  let r = { first: (x = x + 1), second: (x = x + 1) };
+"
+  in
+assert "Left-to-right arguments and records"
+  (match run source {
+    Ok execution =>
+      let p = getGlobal execution "p"
+        in
+      let r = getGlobal execution "r"
+        in
+      let x = getGlobal execution "x"
+        in
+      p == Some (RecordValue [
+        {name = "first", value = NumberValue 1.0},
+        {name = "second", value = NumberValue 2.0}
+      ])
+      && r == Some (RecordValue [
+        {name = "first", value = NumberValue 3.0},
+        {name = "second", value = NumberValue 4.0}
+      ])
+      && x == Some (NumberValue 4.0);
+    Error err =>
+      let _ = outputLn(show(err)) in
+      false;
+  });
+  
+let source = "
+  let x = 0;
+  while ((x = x + 1) < 3) {
+  }
+"
+  in
+assert "Left-to-right arguments and records"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "x" == Some (NumberValue 3.0);
+    Error err =>
+      let _ = outputLn(show(err)) in
+      false;
+  });
+
+let source = "
+  let result = 1 + 2 * 3;
+"
+  in
+assert "Operator precedence"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "result" == Some (NumberValue 7.0);
+    Error err =>
+      let _ = outputLn(show(err)) in
+      false;
+  });
+
+let source = "
+  let result = 10 - 3 - 2;
+"
+  in
+assert "Left-associative subtraction"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "result" == Some (NumberValue 5.0);
+    Error err =>
+      let _ = outputLn(show(err)) in
+      false;
+  });
+
+let source = "
+  let a = 0;
+  let b = 0;
+  a = b = 7;
+"
+  in
+assert "Right-associative assignment"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "a" == Some (NumberValue 7.0)
+      && getGlobal execution "b" == Some (NumberValue 7.0);
+    Error err =>
+      let _ = outputLn(show(err)) in
+      false;
+  });
+
+let source = "
+  let r = { inner: { value: 42 } };
+  let result = r.inner.value;
+"
+  in
+assert "Chained postfix field access"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "result" == Some (NumberValue 42.0);
+    Error err =>
+      let _ = outputLn(show(err)) in
+      false;
+  });
+
+let source = "
+  let r = {
+    f: (x: number): number => x + 1
+  };
+  let result = r.f(5);
+"
+  in
+assert "Chained field access and function call"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "result" == Some (NumberValue 6.0);
+    Error err =>
+      let _ = outputLn(show(err)) in
+      false;
+  });
+
+let source = "
+  let a = \"hello\";
+  let b = \" world\";
+  let result = a + b;
+"
+  in
+assert "String concatenation"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "result" == Some (StringValue "hello world");
+    Error err =>
+      let _ = outputLn(show(err)) in
+      false;
+  });
+
+let source = "
+  let result = \"hello\\nworld\";
+"
+  in
+assert "String newline escape"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "result" == Some (StringValue "hello\nworld");
+    Error err =>
+      let _ = outputLn(show(err)) in
+      false;
+  });
+
+let t1 = RecordType [
+  {name = "first", typ = NumberType},
+  {name = "second", typ = StringType}
+]
+  in
+let t2 = RecordType [
+  {name = "second", typ = StringType},
+  {name = "first", typ = NumberType}
+]
+  in
+assert "Record type equality with reordered fields"
+  (typeEquals t1 t2);
+
+let source = "
+  let x = 10;
+  let change = (x: number): number => (x = 99);
+  let result = change(x);
+"
+  in
+assert "Parameter assignment isolation"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "x" == Some (NumberValue 10.0)
+      && getGlobal execution "result" == Some (NumberValue 99.0);
+    Error err =>
+      let _ = outputLn(show(err)) in
+      false;
+  });
+
+let source = "
+  // leading comment
+  let x = 10;
+
+  // trailing comment
+"
+  in
+assert "Leading and trailing whitespace and comments"
+  (match programParser source {
+    Parsed (Program _) rem =>
+      str_len rem == 0;
+    _ =>
+      false;
+  });
+
+let source = "
+  let // comment after keyword
+  x // comment after identifier
+  = // comment before expression
+  10;
+"
+  in
+assert "Comments between grammar elements"
+  (match programParser source {
+    Parsed (Program _) rem =>
+      str_len rem == 0;
+    _ =>
+      false;
+  });
+  
+let source = "
+  let letter = 42;
+"
+  in
+assert "Keyword-prefix identifier"
+  (match run source {
+    Ok execution =>
+      getGlobal execution "letter" == Some (NumberValue 42.0);
+    Error err =>
+      let _ = outputLn(show(err)) in
+      false;
+  });
+
+assert "Less than or equal operator"
+  (match completeExpressionParser "1 <= 2" {
+    Parsed _ rem => str_len rem == 0;
+    Failed => false;
+  });
+
+assert "Greater than or equal operator"
+  (match completeExpressionParser "1 >= 2" {
+    Parsed _ rem => str_len rem == 0;
+    Failed => false;
+  });
+
+assert "Strict equality operator"
+  (match completeExpressionParser "1 === 2" {
+    Parsed _ rem => str_len rem == 0;
+    Failed => false;
+  });
+
+assert "Strict inequality operator"
+  (match completeExpressionParser "1 !== 2" {
+    Parsed _ rem => str_len rem == 0;
+    Failed => false;
+  });
+
+assert "Logical AND operator"
+  (match completeExpressionParser "true && false" {
+    Parsed _ rem => str_len rem == 0;
+    Failed => false;
+  });
+
+assert "Logical OR operator"
+  (match completeExpressionParser "true || false" {
+    Parsed _ rem => str_len rem == 0;
+    Failed => false;
+  });
+
+assert "Parenthesized expression backtracking"
+  (match completeExpressionParser "(x)" {
+    Parsed (VarExpr "x") rem =>
+      str_len rem == 0;
+    _ =>
+      false;
+  });
+
+assert "Arrow function backtracking"
+  (match completeExpressionParser "(x: number): number => x" {
+    Parsed (FnExpr _ _ _) rem =>
+      str_len rem == 0;
+    _ =>
+      false;
+  });
+
+assert "Reject split equality operators"
+  (match completeExpressionParser "a = = = b" {
+    Failed => true;
+    _ => false;
+  });
+
+assert "Reject invalid characters"
+  (match completeExpressionParser "1 @ 2" {
+    Failed => true;
+    _ => false;
+  });
+
+assert "Reject unterminated string"
+  (match completeExpressionParser "\"unterminated" {
+    Failed => true;
+    _ => false;
+  });
+
+assert "Reject invalid string escape"
+  (match completeExpressionParser "\"invalid\\qescape\"" {
+    Failed => true;
+    _ => false;
+  });
+
+assert "Reject trailing non-comment text"
+  (match completeExpressionParser "1 + 2 abc" {
+    Failed => true;
+    _ => false;
+  });
+
+  
+# Sample rejected cases
+let source = "
+  let x = 10;
+  x = \"hello\";
+"
+  in
+assert "Type mismatch"
+  (match run source {
+    Ok execution =>
+      false;
+    Error err =>
+      true;
+  });
+  
+let source = "
+  let f = (x: number): boolean => x + 1;
+"
+  in
+assert "Return type mismatch"
+  (match run source {
+    Ok execution =>
+      false;
+    Error err =>
+      true;
+  });
+  
+let source = "
+  if (1) {}
+"
+  in
+assert "If condition not bool"
+  (match run source {
+    Ok execution =>
+      false;
+    Error err =>
+      true;
+  });
+  
+let source = "
+  let x = 1;
+  let x = 2;
+"
+  in
+assert "Double declaration"
+  (match run source {
+    Ok execution =>
+      false;
+    Error err =>
+      true;
+  });
+  
+let source = "
+  let f = (x: number): number => x;
+  let result = f(true);
+"
+  in
+assert "Type mismatch"
+  (match run source {
+    Ok execution =>
+      false;
+    Error err =>
+      true;
+  });
+  
+let source = "
+  let p: { x: number; } = { x: 1, y: 2 };
+"
+  in
+assert ""
+  (match run source {
+    Ok execution =>
+      false;
+    Error err =>
+      true;
+  });
+
+
+outputLn "Tests done!";
+
